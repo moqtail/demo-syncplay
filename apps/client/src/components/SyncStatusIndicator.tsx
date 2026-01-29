@@ -15,7 +15,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
-import type { UserRole } from '../types';
+import type { UserRole, SyncConfig } from '../types';
 
 interface SyncStatusIndicatorProps {
   role: UserRole;
@@ -24,10 +24,15 @@ interface SyncStatusIndicatorProps {
   totalUsers: number;
   syncDelta?: number; // For followers - difference from leader in seconds
   isConnected: boolean;
-  deltaThreshold?: number; // For followers - threshold in seconds
-  onDeltaThresholdChange?: (newThresholdMs: number) => void;
-  minDriftMs?: number; // Minimum allowed drift in milliseconds
-  maxDriftMs?: number; // Maximum allowed drift in milliseconds
+  syncConfig?: SyncConfig; // For followers - sync configuration
+  onSyncConfigChange?: (newConfig: Partial<SyncConfig>) => void;
+  minStableZoneMs?: number;
+  maxStableZoneMs?: number;
+  minForcedJumpZoneMs?: number;
+  maxForcedJumpZoneMs?: number;
+  minSpeedVariationPercent?: number;
+  maxSpeedVariationPercent?: number;
+  playbackSpeed?: number; // Current playback speed
 }
 
 export function SyncStatusIndicator({
@@ -37,15 +42,22 @@ export function SyncStatusIndicator({
   totalUsers,
   syncDelta,
   isConnected,
-  deltaThreshold,
-  onDeltaThresholdChange,
-  minDriftMs = 200,
-  maxDriftMs = 3000,
+  syncConfig,
+  onSyncConfigChange,
+  minStableZoneMs = 100,
+  maxStableZoneMs = 500,
+  minForcedJumpZoneMs = 500,
+  maxForcedJumpZoneMs = 2000,
+  minSpeedVariationPercent = 5,
+  maxSpeedVariationPercent = 50,
+  playbackSpeed: playbackRate = 1.0,
 }: SyncStatusIndicatorProps) {
   const [showSettings, setShowSettings] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
 
-  const threshold = deltaThreshold ?? 0.5;
+  const stableZone = syncConfig?.stableZoneMs ?? 200;
+  const forcedJumpZone = syncConfig?.forcedJumpZoneMs ?? 1000;
+  const speedVariation = syncConfig?.speedVariationPercent ?? 10;
 
   // Close settings when clicking outside
   useEffect(() => {
@@ -71,7 +83,9 @@ export function SyncStatusIndicator({
       return '✓ Broadcasting';
     } else {
       if (syncDelta === undefined) return '⏳ Waiting for sync...';
-      if (Math.abs(syncDelta) < threshold) return '✓ In Sync';
+      const deltaMs = Math.abs(syncDelta * 1000);
+      if (deltaMs < stableZone) return '✓ In Sync';
+      if (deltaMs < forcedJumpZone) return '⚡ Adapting';
       return '❌ Out of Sync';
     }
   };
@@ -83,16 +97,29 @@ export function SyncStatusIndicator({
       return '#577B9F';
     } else {
       if (syncDelta === undefined) return '#6c757d';
-      if (Math.abs(syncDelta) < threshold) return '#28a745';
+      const deltaMs = Math.abs(syncDelta * 1000);
+      if (deltaMs < stableZone) return '#28a745';
+      if (deltaMs < forcedJumpZone) return '#ffc107';
       return '#dc3545';
     }
   };
 
-  const handleAdjustThreshold = (increment: number) => {
-    if (!onDeltaThresholdChange) return;
-    const currentMs = threshold * 1000;
-    const newMs = Math.max(minDriftMs, Math.min(maxDriftMs, currentMs + increment));
-    onDeltaThresholdChange(newMs);
+  const handleAdjustStableZone = (increment: number) => {
+    if (!onSyncConfigChange) return;
+    const newValue = Math.max(minStableZoneMs, Math.min(maxStableZoneMs, stableZone + increment));
+    onSyncConfigChange({ stableZoneMs: newValue });
+  };
+
+  const handleAdjustForcedJumpZone = (increment: number) => {
+    if (!onSyncConfigChange) return;
+    const newValue = Math.max(minForcedJumpZoneMs, Math.min(maxForcedJumpZoneMs, forcedJumpZone + increment));
+    onSyncConfigChange({ forcedJumpZoneMs: newValue });
+  };
+
+  const handleAdjustSpeedVariation = (increment: number) => {
+    if (!onSyncConfigChange) return;
+    const newValue = Math.max(minSpeedVariationPercent, Math.min(maxSpeedVariationPercent, speedVariation + increment));
+    onSyncConfigChange({ speedVariationPercent: newValue });
   };
 
   return (
@@ -138,9 +165,27 @@ export function SyncStatusIndicator({
           {getSyncStatusText()}
         </span>
         {role === 'follower' && syncDelta !== undefined && (
-          <span style={{ fontSize: '12px', color: '#6c757d', marginLeft: '8px' }}>
-            {syncDelta > 0 ? '+' : ''}{(syncDelta * 1000).toFixed(0)}ms
-          </span>
+          <>
+            <span style={{ fontSize: '12px', color: '#6c757d', marginLeft: '8px' }}>
+              {syncDelta > 0 ? '+' : ''}{(syncDelta * 1000).toFixed(0)}ms
+            </span>
+            {playbackRate !== 1.0 && (
+              <span
+                style={{
+                  fontSize: '12px',
+                  color: playbackRate > 1.0 ? '#dc3545' : '#17a2b8',
+                  marginLeft: '8px',
+                  fontWeight: '600',
+                  backgroundColor: playbackRate > 1.0 ? '#ffe6e6' : '#e6f7ff',
+                  padding: '2px 6px',
+                  borderRadius: '3px',
+                }}
+                title={playbackRate > 1.0 ? 'Speeding up to catch leader' : 'Slowing down'}
+              >
+                {playbackRate > 1.0 ? 'playback speed' : 'playback speed'} {playbackRate.toFixed(2)}x
+              </span>
+            )}
+          </>
         )}
         {role === 'follower' && (
           <div ref={settingsRef} style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
@@ -167,82 +212,163 @@ export function SyncStatusIndicator({
                   top: '100%',
                   right: '0',
                   marginTop: '6px',
-                  padding: '12px',
+                  padding: '16px',
                   backgroundColor: 'white',
                   borderRadius: '8px',
                   border: '1px solid #dee2e6',
                   boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
                   zIndex: 1000,
-                  width: '180px',
+                  minWidth: '280px',
                   display: 'flex',
                   flexDirection: 'column',
-                  alignItems: 'center'
+                  gap: '16px'
                 }}
               >
-                <div style={{ marginBottom: '8px', fontSize: '12px', fontWeight: '600', color: '#495057' }}>
-                  Max Allowed Drift
+                {/* Stable Zone */}
+                <div>
+                  <div style={{ marginBottom: '8px', fontSize: '11px', fontWeight: '600', color: '#495057', textAlign: 'center' }}>
+                    Stable Zone (In-Sync)
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}>
+                    <button
+                      onClick={() => handleAdjustStableZone(-10)}
+                      disabled={stableZone <= minStableZoneMs}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '14px',
+                        fontWeight: 'bold',
+                        backgroundColor: stableZone <= minStableZoneMs ? '#e9ecef' : '#28a745',
+                        color: stableZone <= minStableZoneMs ? '#6c757d' : 'white',
+                        border: 'none',
+                        borderRadius: '4px',
+                        cursor: stableZone <= minStableZoneMs ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      −
+                    </button>
+                    <span style={{ fontSize: '13px', fontWeight: '600', minWidth: '65px', textAlign: 'center', color: '#495057' }}>
+                      {stableZone}ms
+                    </span>
+                    <button
+                      onClick={() => handleAdjustStableZone(10)}
+                      disabled={stableZone >= maxStableZoneMs}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '14px',
+                        fontWeight: 'bold',
+                        backgroundColor: stableZone >= maxStableZoneMs ? '#e9ecef' : '#28a745',
+                        color: stableZone >= maxStableZoneMs ? '#6c757d' : 'white',
+                        border: 'none',
+                        borderRadius: '4px',
+                        cursor: stableZone >= maxStableZoneMs ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                  <div style={{ marginTop: '4px', fontSize: '9px', color: '#6c757d', textAlign: 'center' }}>
+                    {minStableZoneMs}-{maxStableZoneMs}ms
+                  </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}>
-                  <button
-                    onClick={() => handleAdjustThreshold(-100)}
-                    disabled={threshold * 1000 <= minDriftMs}
-                    style={{
-                      padding: '4px 10px',
-                      fontSize: '14px',
-                      fontWeight: 'bold',
-                      backgroundColor: threshold * 1000 <= minDriftMs ? '#e9ecef' : '#577B9F',
-                      color: threshold * 1000 <= minDriftMs ? '#6c757d' : 'white',
-                      border: 'none',
-                      borderRadius: '4px',
-                      cursor: threshold * 1000 <= minDriftMs ? 'not-allowed' : 'pointer',
-                    }}
-                  >
-                    −
-                  </button>
-                  <span style={{ fontSize: '14px', fontWeight: '600', minWidth: '60px', textAlign: 'center', color: '#495057' }}>
-                    {(threshold * 1000).toFixed(0)}ms
-                  </span>
-                  <button
-                    onClick={() => handleAdjustThreshold(100)}
-                    disabled={threshold * 1000 >= maxDriftMs}
-                    style={{
-                      padding: '4px 10px',
-                      fontSize: '14px',
-                      fontWeight: 'bold',
-                      backgroundColor: threshold * 1000 >= maxDriftMs ? '#e9ecef' : '#577B9F',
-                      color: threshold * 1000 >= maxDriftMs ? '#6c757d' : 'white',
-                      border: 'none',
-                      borderRadius: '4px',
-                      cursor: threshold * 1000 >= maxDriftMs ? 'not-allowed' : 'pointer',
-                    }}
-                  >
-                    +
-                  </button>
+
+                {/* Forced Jump Zone */}
+                <div>
+                  <div style={{ marginBottom: '8px', fontSize: '11px', fontWeight: '600', color: '#495057', textAlign: 'center' }}>
+                    Forced Jump Zone
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}>
+                    <button
+                      onClick={() => handleAdjustForcedJumpZone(-50)}
+                      disabled={forcedJumpZone <= minForcedJumpZoneMs}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '14px',
+                        fontWeight: 'bold',
+                        backgroundColor: forcedJumpZone <= minForcedJumpZoneMs ? '#e9ecef' : '#dc3545',
+                        color: forcedJumpZone <= minForcedJumpZoneMs ? '#6c757d' : 'white',
+                        border: 'none',
+                        borderRadius: '4px',
+                        cursor: forcedJumpZone <= minForcedJumpZoneMs ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      −
+                    </button>
+                    <span style={{ fontSize: '13px', fontWeight: '600', minWidth: '65px', textAlign: 'center', color: '#495057' }}>
+                      {forcedJumpZone}ms
+                    </span>
+                    <button
+                      onClick={() => handleAdjustForcedJumpZone(50)}
+                      disabled={forcedJumpZone >= maxForcedJumpZoneMs}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '14px',
+                        fontWeight: 'bold',
+                        backgroundColor: forcedJumpZone >= maxForcedJumpZoneMs ? '#e9ecef' : '#dc3545',
+                        color: forcedJumpZone >= maxForcedJumpZoneMs ? '#6c757d' : 'white',
+                        border: 'none',
+                        borderRadius: '4px',
+                        cursor: forcedJumpZone >= maxForcedJumpZoneMs ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                  <div style={{ marginTop: '4px', fontSize: '9px', color: '#6c757d', textAlign: 'center' }}>
+                    {minForcedJumpZoneMs}-{maxForcedJumpZoneMs}ms
+                  </div>
                 </div>
-                <div style={{ marginTop: '6px', fontSize: '10px', color: '#6c757d', textAlign: 'center' }}>
-                  {minDriftMs}ms - {maxDriftMs}ms
+
+                {/* Speed Variation */}
+                <div>
+                  <div style={{ marginBottom: '8px', fontSize: '11px', fontWeight: '600', color: '#495057', textAlign: 'center' }}>
+                    Speed Variation
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}>
+                    <button
+                      onClick={() => handleAdjustSpeedVariation(-1)}
+                      disabled={speedVariation <= minSpeedVariationPercent}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '14px',
+                        fontWeight: 'bold',
+                        backgroundColor: speedVariation <= minSpeedVariationPercent ? '#e9ecef' : '#ffc107',
+                        color: speedVariation <= minSpeedVariationPercent ? '#6c757d' : 'white',
+                        border: 'none',
+                        borderRadius: '4px',
+                        cursor: speedVariation <= minSpeedVariationPercent ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      −
+                    </button>
+                    <span style={{ fontSize: '13px', fontWeight: '600', minWidth: '65px', textAlign: 'center', color: '#495057' }}>
+                      ±{speedVariation}%
+                    </span>
+                    <button
+                      onClick={() => handleAdjustSpeedVariation(1)}
+                      disabled={speedVariation >= maxSpeedVariationPercent}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '14px',
+                        fontWeight: 'bold',
+                        backgroundColor: speedVariation >= maxSpeedVariationPercent ? '#e9ecef' : '#ffc107',
+                        color: speedVariation >= maxSpeedVariationPercent ? '#6c757d' : 'white',
+                        border: 'none',
+                        borderRadius: '4px',
+                        cursor: speedVariation >= maxSpeedVariationPercent ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                  <div style={{ marginTop: '4px', fontSize: '9px', color: '#6c757d', textAlign: 'center' }}>
+                    {minSpeedVariationPercent}-{maxSpeedVariationPercent}%
+                  </div>
                 </div>
               </div>
             )}
           </div>
         )}
       </div>
-
-      {role === 'follower' && (
-        <div
-          style={{
-            marginTop: '12px',
-            padding: '8px',
-            backgroundColor: '#fff3cd',
-            border: '1px solid #ffc107',
-            borderRadius: '4px',
-            fontSize: '12px',
-            color: '#856404',
-          }}
-        >
-          ℹ️ Playback is controlled by the leader. Your controls are disabled.
-        </div>
-      )}
     </div>
   );
 }

@@ -23,6 +23,8 @@ import type {
   PlaybackControlMessage,
 } from '../types';
 
+const PLAYBACK_RATE_NORMAL = 1.0; // Normal playback speed (constant)
+
 interface UseSyncPlaybackProps {
   syncService: SyncPlayService | null;
   role: UserRole | null;
@@ -48,14 +50,13 @@ export function useSyncPlayback({
   const syncDeltaRef = useRef<number>(0);
   const [syncDelta, setSyncDelta] = useState<number>(0);
   const broadcastIntervalRef = useRef<number | null>(null);
-  const deltaThresholdRef = useRef<number>(syncConfig.deltaThresholdSeconds);
+  const syncConfigRef = useRef<SyncConfig>(syncConfig);
   const deltaLogsRef = useRef<[number, number, number][]>([]);
 
-  // Update the threshold ref whenever syncConfig changes
+  // Update the config ref whenever syncConfig changes
   useEffect(() => {
-    //console.log(`[SyncPlayback] Updating deltaThreshold ref to ${syncConfig.deltaThresholdSeconds}s (${syncConfig.deltaThresholdSeconds * 1000}ms)`);
-    deltaThresholdRef.current = syncConfig.deltaThresholdSeconds;
-  }, [syncConfig.deltaThresholdSeconds]);
+    syncConfigRef.current = syncConfig;
+  }, [syncConfig]);
 
   const handleSyncUpdate = useCallback(
     (message: SyncUpdateMessage) => {
@@ -65,35 +66,82 @@ export function useSyncPlayback({
       const leaderTime = message.timestamp;
       const currentTime = video.currentTime;
       const delta = currentTime - leaderTime; // Signed: positive if ahead, negative if behind
+      const deltaMs = delta * 1000; // Convert to milliseconds
+      const absDeltaMs = Math.abs(deltaMs);
 
       syncDeltaRef.current = delta;
       setSyncDelta(delta);
       lastSyncTimeRef.current = Date.now();
-      const isForceSeek = Math.abs(delta) > deltaThresholdRef.current;
+
+      const config = syncConfigRef.current;
+      const stableZone = config.stableZoneMs;
+      const forcedJumpZone = config.forcedJumpZoneMs;
+      const speedVariation = config.speedVariationPercent / 100; // Convert percentage to decimal
+
+      // Calculate adaptive playback rates
+      const PLAYBACK_RATE_FAST = 1.0 + speedVariation;
+      const PLAYBACK_RATE_SLOW = 1.0 - speedVariation;
+
+      // Determine sync zone
+      let syncZone: 'stable' | 'adaptive' | 'forced-jump';
+      if (absDeltaMs < stableZone) {
+        syncZone = 'stable';
+      } else if (absDeltaMs < forcedJumpZone) {
+        syncZone = 'adaptive';
+      } else {
+        syncZone = 'forced-jump';
+      }
+
+      const isForceSeek = syncZone === 'forced-jump';
       deltaLogsRef.current.push([Date.now(), delta, isForceSeek ? 1 : 0]);
 
-      console.log(`[SyncPlayback] Follower sync update: delta=${delta.toFixed(3)}s, threshold=${deltaThresholdRef.current.toFixed(3)}s, needsSync=${isForceSeek}`);
+      console.log(
+        `[SyncPlayback] Follower: delta=${deltaMs.toFixed(0)}ms, zone=${syncZone}, ` +
+        `stable=${stableZone}ms, jump=${forcedJumpZone}ms, speed=±${(speedVariation * 100).toFixed(0)}%`
+      );
 
       if (onSyncRequired) {
         onSyncRequired(leaderTime, message.groupId);
       }
 
-      if (isForceSeek) {
-        // console.log(
-        //   `[SyncPlayback] Follower: OUT OF SYNC (Δ ${delta.toFixed(2)}s, threshold ${deltaThresholdRef.current.toFixed(2)}s) - seeking to ${leaderTime.toFixed(2)}s`
-        // );
-
+      if (syncZone === 'forced-jump') {
+        // Forced Jump Zone: Perform a seek and reset playback rate
+        console.log(
+          `[SyncPlayback] FORCED JUMP: Δ ${deltaMs.toFixed(0)}ms exceeds ${forcedJumpZone}ms - seeking to ${leaderTime.toFixed(2)}s`
+        );
         video.currentTime = leaderTime;
+        video.playbackRate = PLAYBACK_RATE_NORMAL;
+      } else if (syncZone === 'adaptive') {
+        // Adaptive Zone: Adjust playback speed to sync
+        if (deltaMs < 0) {
+          // Behind leader: speed up
+          if (video.playbackRate !== PLAYBACK_RATE_FAST) {
+            console.log(`[SyncPlayback] ADAPTIVE: Behind by ${deltaMs.toFixed(0)}ms - speeding up to ${PLAYBACK_RATE_FAST.toFixed(2)}x`);
+            video.playbackRate = PLAYBACK_RATE_FAST;
+          }
+        } else {
+          // Ahead of leader: slow down
+          if (video.playbackRate !== PLAYBACK_RATE_SLOW) {
+            console.log(`[SyncPlayback] ADAPTIVE: Ahead by ${deltaMs.toFixed(0)}ms - slowing down to ${PLAYBACK_RATE_SLOW.toFixed(2)}x`);
+            video.playbackRate = PLAYBACK_RATE_SLOW;
+          }
+        }
+      } else {
+        // Stable Zone: Normal playback speed
+        if (video.playbackRate !== PLAYBACK_RATE_NORMAL) {
+          console.log(`[SyncPlayback] STABLE: In sync (Δ ${deltaMs.toFixed(0)}ms < ${stableZone}ms) - restoring normal speed`);
+          video.playbackRate = PLAYBACK_RATE_NORMAL;
+        }
       }
 
       if (message.isPlaying && video.paused) {
-        //console.log('[SyncPlayback] Follower: Starting playback');
         video.play().catch((error) => {
           console.error('[SyncPlayback] Error starting playback:', error);
         });
       } else if (!message.isPlaying && !video.paused) {
-        //console.log('[SyncPlayback] Follower: Pausing playback');
         video.pause();
+        // Reset to normal speed when paused
+        video.playbackRate = PLAYBACK_RATE_NORMAL;
       }
     },
     [videoRef, onSyncRequired, isDecoupledPlayback]

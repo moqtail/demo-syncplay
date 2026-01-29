@@ -33,7 +33,9 @@ import './App.css'
 const MSE_MIME = 'video/mp4; codecs="avc1.64001F, mp4a.40.2"'
 
 const DEFAULT_SYNC_CONFIG: SyncConfig = {
-  deltaThresholdSeconds: window.appSettings.deltaThresholdSeconds,
+  stableZoneMs: window.appSettings.defaultStableZoneMs,
+  forcedJumpZoneMs: window.appSettings.defaultForcedJumpZoneMs,
+  speedVariationPercent: window.appSettings.defaultSpeedVariationPercent,
   leaderBroadcastIntervalMs: window.appSettings.leaderBroadcastIntervalMs,
   wsUrl: window.appSettings.wsUrl,
   wsReconnectDelayMs: window.appSettings.wsReconnectDelayMs,
@@ -42,10 +44,7 @@ const DEFAULT_SYNC_CONFIG: SyncConfig = {
 function App() {
   const [settings] = useState<AppSettings>(window.appSettings)
 
-  const [syncConfig, setSyncConfig] = useState<SyncConfig>({
-    ...DEFAULT_SYNC_CONFIG,
-    deltaThresholdSeconds: window.appSettings.defaultMaxAllowedDriftMs / 1000,
-  })
+  const [syncConfig, setSyncConfig] = useState<SyncConfig>(DEFAULT_SYNC_CONFIG)
 
   const [requestState, setRequestState] = useState<RequestState>({
     isLoading: false,
@@ -103,6 +102,9 @@ function App() {
 
   // Track volume level for display
   const [volume, setVolume] = useState(100)
+
+  // Track playback rate for display
+  const [playbackRate, setPlaybackRate] = useState(1.0)
 
   // WebTransport support detection
   const [isWebTransportSupported, setIsWebTransportSupported] = useState<boolean>(true)
@@ -374,7 +376,7 @@ function App() {
 
     const deltaGroups = targetGroup - prevGroup
     const GROUPS_PER_SECOND = settings.groupsPerSecond
-    const SEEK_THRESHOLD_GROUPS = settings.syncMaxAllowedDriftMs / 1000 * GROUPS_PER_SECOND
+    const SEEK_THRESHOLD_GROUPS = syncConfig.forcedJumpZoneMs / 1000 * GROUPS_PER_SECOND
 
     if (deltaGroups < -SEEK_THRESHOLD_GROUPS) {
       console.log(
@@ -437,7 +439,7 @@ function App() {
       )
       nextGroupRef.current = desiredEnd
     }
-  }, [settings.syncMaxAllowedDriftMs, userRole, settings.fetchAheadSeconds, settings.groupsPerSecond])
+  }, [syncConfig.forcedJumpZoneMs, userRole, settings.fetchAheadSeconds, settings.groupsPerSecond])
 
 
   const { syncDelta, downloadDeltaLogs } = useSyncPlayback({
@@ -676,6 +678,13 @@ function App() {
         if (video && leaderPositionRef.current) {
           console.log(`[App] Re-syncing to leader position: ${leaderPositionRef.current.time.toFixed(2)}s`)
           video.currentTime = leaderPositionRef.current.time
+          video.playbackRate = 1.0 // Reset playback rate when re-syncing
+        }
+      } else {
+        // When entering independent mode, ensure normal playback rate
+        const video = videoRef.current
+        if (video) {
+          video.playbackRate = 1.0
         }
       }
 
@@ -905,6 +914,7 @@ function App() {
     setCurrentTime(time)
     setCurrentGroup(group)
     setCurrentObject(object)
+    setPlaybackRate(video.playbackRate)
   }, [timeToGroup, timeToObject])
 
   useEffect(() => {
@@ -1082,15 +1092,20 @@ function App() {
                   totalUsers={roomState.totalUsers}
                   syncDelta={userRole === 'follower' ? syncDelta : undefined}
                   isConnected={isConnected}
-                  deltaThreshold={userRole === 'follower' ? syncConfig.deltaThresholdSeconds : undefined}
-                  onDeltaThresholdChange={(newMs) => {
+                  syncConfig={userRole === 'follower' ? syncConfig : undefined}
+                  onSyncConfigChange={(newConfig) => {
                     setSyncConfig(prev => ({
                       ...prev,
-                      deltaThresholdSeconds: newMs / 1000,
+                      ...newConfig,
                     }));
                   }}
-                  minDriftMs={settings.syncMinAllowedDriftMs}
-                  maxDriftMs={settings.syncMaxAllowedDriftMs}
+                  minStableZoneMs={settings.minStableZoneMs}
+                  maxStableZoneMs={settings.maxStableZoneMs}
+                  minForcedJumpZoneMs={settings.minForcedJumpZoneMs}
+                  maxForcedJumpZoneMs={settings.maxForcedJumpZoneMs}
+                  minSpeedVariationPercent={settings.minSpeedVariationPercent}
+                  maxSpeedVariationPercent={settings.maxSpeedVariationPercent}
+                  playbackSpeed={userRole === 'follower' ? playbackRate : undefined}
                 />
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>

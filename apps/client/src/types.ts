@@ -31,8 +31,10 @@ export interface RequestState {
 export type UserRole = "leader" | "follower";
 
 export interface SyncConfig {
-  deltaThresholdSeconds: number; // Sync tolerance (e.g., 0.5s)
-  leaderBroadcastIntervalMs: number; // How often leader sends updates (e.g., 50ms)
+  stableZoneMs: number; // Stable zone threshold - drifts below this are ignored
+  forcedJumpZoneMs: number; // Forced jump threshold - force seek if drift exceeds this
+  speedVariationPercent: number; // Playback speed variation percentage (5-50%)
+  leaderBroadcastIntervalMs: number; // How often leader sends updates (e.g., 100ms)
   wsUrl: string; // WebSocket server URL
   wsReconnectDelayMs: number; // Reconnection delay
 }
@@ -164,12 +166,18 @@ export interface AppSettings {
   maxBufferSeconds: number;
   fetchThrottleMs: number;
   autoPlayDelayMs: number;
-  defaultMaxAllowedDriftMs: number;
-  syncMinAllowedDriftMs: number;
-  syncMaxAllowedDriftMs: number;
-  deltaThresholdSeconds: number;
   leaderBroadcastIntervalMs: number;
   wsUrl: string;
   wsReconnectDelayMs: number;
   relayUrl: string;
+  // Synchronization Configuration
+  defaultStableZoneMs: number;
+  minStableZoneMs: number;
+  maxStableZoneMs: number;
+  defaultForcedJumpZoneMs: number;
+  minForcedJumpZoneMs: number;
+  maxForcedJumpZoneMs: number;
+  defaultSpeedVariationPercent: number;
+  minSpeedVariationPercent: number;
+  maxSpeedVariationPercent: number;
 }

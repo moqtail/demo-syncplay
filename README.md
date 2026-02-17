@@ -7,7 +7,7 @@ SyncPlay uses the MOQ protocol to enable **synchronized (time-aligned) video-on-
 Available at [https://syncplay.moqtail.dev](https://syncplay.moqtail.dev)
 
 ## Research Paper
-Under review, to be posted soon.
+Available at [ACM DL](https://dx.doi.org/10.1145/3789239.3793272)
 
 ## Run Locally
 ### Prerequisites

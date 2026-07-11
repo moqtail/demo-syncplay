@@ -1,6 +1,6 @@
 # SyncPlay: Synchronized VoD with MOQ
 
-SyncPlay uses the MOQ protocol to enable **synchronized (time-aligned) video-on-demand (VoD) playback** across geographically dispersed users.
+SyncPlay uses the MOQT protocol to enable **synchronized (time-aligned) video-on-demand (VoD) playback** across geographically dispersed users.
 
 ---
 ## Online Demo

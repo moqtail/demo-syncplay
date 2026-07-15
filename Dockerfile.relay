@@ -7,8 +7,8 @@ RUN apk --no-cache add git musl-dev
 WORKDIR /moqtail
 RUN git init . && \
     git remote add origin https://github.com/streaming-university/moqtail.git && \
-    git fetch --depth 1 origin SyncPlay && \
-    git checkout SyncPlay
+    git fetch --depth 1 origin 57734654543a44a3a22ef092536f6c3c1fb8afaf && \
+    git checkout 57734654543a44a3a22ef092536f6c3c1fb8afaf
 
 # Build the relay
 RUN cargo install --path apps/relay
